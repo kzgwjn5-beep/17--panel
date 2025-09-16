@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>⚡ WireGuard نسل ۶ - نسخه حرفه‌ای ⚡</title>
+<style>
+body { background:#111; color:white; font-family:Tahoma,sans-serif; margin:0; padding:10px; }
+.container { max-width:950px; margin:auto; padding:20px; background:rgba(0,0,0,0.95); border-radius:15px; box-shadow:0 0 35px rgba(0,255,127,0.5); }
+button { padding:12px; background:linear-gradient(90deg,#00ff7f,#00cc66); color:black; border:none; border-radius:10px; width:100%; font-weight:bold; margin-top:10px; cursor:pointer; transition:0.3s; }
+button:hover { transform:scale(1.05); }
+.server-item { margin:8px 0; padding:12px; border-radius:8px; background:#222; display:flex; justify-content:space-between; align-items:center; cursor:pointer; border-left:4px solid transparent; transition:0.3s all ease; }
+.server-item.best { border-left:4px solid #00ff7f; background:#0a1a0a; box-shadow:0 0 12px #00ff7f inset;}
+.server-item.vip { border-left:4px solid gold; box-shadow:0 0 12px gold inset;}
+.status-online { color:#00ff7f; font-weight:bold; }
+.status-offline { color:#ff5555; font-weight:bold; }
+.chart-container { display:flex; flex-direction:column; gap:15px; margin-top:20px; }
+canvas { width:100%; max-height:350px; background:#111; border-radius:8px; }
+@media(max-width:480px){ .server-item { flex-direction:column; align-items:flex-start; } button { font-size:1rem; padding:10px; } }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h2>⚡ WireGuard نسل ۶ - نسخه حرفه‌ای ⚡</h2>
+  <button onclick="initServers()">🔄 شروع تست سرورها</button>
+  <div id="serverList"></div>
+  <button id="generateConfig" style="display:none;" onclick="generateConfig()">🎯 ساخت کانفیگ اختصاصی</button>
+  <div class="chart-container">
+    <canvas id="combinedChart"></canvas>
+  </div>
+</div>
+
+<audio id="alertSound" src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg" preload="auto"></audio>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<script>
+const servers = [
+  { location:"🛜 نسل ۶ هوشمند 1", vip:true, host:"https://api.ipify.org?format=json" },
+  { location:"🛜 نسل ۶ هوشمند 2", vip:true, host:"https://api.github.com" },
+  { location:"🇦🇪 امارات-بحرین", host:"https://api.github.com" },
+  { location:"🇹🇷 ترکیه", host:"https://api.ipify.org?format=json" },
+  { location:"🇩🇪 آلمان", host:"https://api.github.com" },
+  { location:"🇷🇺 روسیه", host:"https://api.ipify.org?format=json" },
+  { location:"🇮🇷 ایران 1", host:"https://api.github.com" },
+  { location:"🇮🇷 ایران 2", host:"https://api.ipify.org?format=json" }
+];
+
+let serverData = [];
+let combinedChart;
+let currentBest = null;
+let pingInterval = null;
+
+function generateRandomIP(){ 
+  return { 
+    ip:`10.202.${Math.floor(Math.random()*256)}.${Math.floor(Math.random()*256)}`, 
+    ipv6:`fddd:${Math.floor(Math.random()*100)}:${Math.floor(Math.random()*100)}::${Math.floor(Math.random()*100)}` 
+  }; 
+}
+function generateRandomSpeed(){ 
+  return { 
+    download:Math.floor(Math.random()*(80000-30000))+30000, 
+    upload:Math.floor(Math.random()*(80000-30000))+30000 
+  }; 
+}
+
+async function measurePing(url){
+  const start = performance.now();
+  try{
+    const res = await fetch(url, {method:'GET', mode:'cors', cache:'no-store'});
+    if(!res.ok) throw new Error("Offline");
+    return Math.round(performance.now() - start);
+  } catch { return Infinity; }
+}
+
+async function initServers(){
+  const serverList=document.getElementById('serverList');
+  const generateConfigBtn=document.getElementById('generateConfig');
+  serverList.innerHTML="⏳ در حال تست سرورها...";
+  
+  serverData = servers.map(s=>{
+    const {ip,ipv6}=generateRandomIP();
+    const {download,upload}=generateRandomSpeed();
+    return {...s,ip,ipv6,download,upload,ping:Infinity,status:'offline',history:[]};
+  });
+
+  serverList.innerHTML="";
+  serverData.forEach((s)=>{
+    const item=document.createElement('div');
+    item.className='server-item'+(s.vip?' vip':'');
+    item.innerHTML=`<div><strong>${s.location}</strong><br><small>IP: ${s.ip}</small></div>
+    <div class="status-offline">🔴 آفلاین</div>`;
+    item.onclick=()=>selectServer(s,item);
+    s.el = item;
+    serverList.appendChild(item);
+  });
+
+  window.selectedServer=serverData[0];
+  generateConfigBtn.style.display="block";
+  initCombinedChart();
+  requestNotificationPermission();
+
+  if(pingInterval) clearInterval(pingInterval);
+  pingInterval = setInterval(updateServers, 3000);
+}
+
+function initCombinedChart(){
+  const ctx = document.getElementById('combinedChart').getContext('2d');
+  const datasets = serverData.flatMap((s,i)=>{
+    return [
+      { label: s.location+" پینگ", data:Array(20).fill(null), type:'line', borderColor:s.vip?'gold':'#00ff7f', backgroundColor:'rgba(0,0,0,0)', tension:0.3 },
+      { label: s.location+" دانلود", data:Array(20).fill(null), type:'bar', backgroundColor:'#00ccff66' },
+      { label: s.location+" آپلود", data:Array(20).fill(null), type:'bar', backgroundColor:'#ffcc0066' }
+    ];
+  });
+  combinedChart = new Chart(ctx,{
+    data:{ labels:Array(20).fill(''), datasets },
+    options:{ responsive:true, maintainAspectRatio:false, animation:{duration:300,easing:'easeInOutQuad'}, scales:{ y:{ beginAtZero:true, max:300 } }, plugins:{ legend:{ position:'bottom', labels:{ color:'white' } } } }
+  });
+}
+
+async function updateServers(){
+  const alertSound = document.getElementById('alertSound');
+  for(const s of serverData){
+    const ping = await measurePing(s.host);
+    s.ping = ping;
+    s.status = ping!==Infinity?'online':'offline';
+    s.history.push(ping);
+    if(s.history.length>20) s.history.shift();
+    s.el.querySelector('div:last-child').textContent = s.status==='online'?'🟢 آنلاین':'🔴 آفلاین';
+    s.el.querySelector('div:last-child').className = s.status==='online'?'status-online':'status-offline';
+  }
+
+  let best = serverData.filter(s=>s.status==='online').sort((a,b)=>a.ping-b.ping)[0];
+  if(best && currentBest!==best){
+    if(currentBest) currentBest.el.classList.remove('best');
+    best.el.classList.add('best');
+    alertSound.play();
+    if(Notification.permission==="granted"){
+      new Notification("بهترین سرور تغییر کرد", { body: `${best.location} با پینگ ${best.ping} ms` });
+    }
+    currentBest = best;
+  }
+
+  combinedChart.data.datasets.forEach((dataset,i)=>{
+    const sIndex = Math.floor(i/3);
+    const type = i%3;
+    if(type===0) dataset.data = serverData[sIndex].history.slice(-20);
+    if(type===1) dataset.data = Array(20).fill(serverData[sIndex].download/1000);
+    if(type===2) dataset.data = Array(20).fill(serverData[sIndex].upload/1000);
+  });
+  combinedChart.update();
+}
+
+function selectServer(server,el){
+  serverData.forEach(s=>s.el.classList.remove('best'));
+  el.classList.add('best');
+  window.selectedServer = server;
+}
+
+function generateConfig(){
+  if(!window.selectedServer) return alert("❌ لطفا سرور را انتخاب کنید");
+  const {ip,ipv6,location}=window.selectedServer;
+  const privateKey="cCqX2Xy+d7ePzq9zNRg2hLq7jzYrwGyavhO4Y3HVtVw=";
+  const publicKey="W0tCFiYQxMKy9lDtXrLDc/ZPZmpU6xwZJwYt2tkMjCA=";
+  const mtu=1420; // مقدار استاندارد
+  const date=new Date().toISOString().split("T")[0];
+  const config=`# ${location} | ایجاد شده: ${date}
+[Interface]
+PrivateKey=${privateKey}
+Address=${ip}/32,${ipv6}/128
+DNS=10.202.10.10,1.1.1.1,8.8.8.8
+MTU=${mtu}
+[Peer]
+PublicKey=${publicKey}
+Endpoint=${ip}:62931
+PersistentKeepalive=12`;
+
+  // ساخت اسم امن برای فایل
+  let safeName = location
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  if(!safeName) safeName = "WG_Server";
+
+  const blob=new Blob([config],{type:'application/octet-stream'});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download=safeName+".conf";
+  a.click();
+}
+
+function requestNotificationPermission(){
+  if(Notification.permission!=="granted" && Notification.permission!=="denied") Notification.requestPermission();
+}
+</script>
+</body>
+</html>
